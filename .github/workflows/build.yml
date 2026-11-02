@@ -1,0 +1,165 @@
+name: Smart Android Build
+
+# Kaise use karein: repo mein kuch bhi upload/edit karo (ZIP bhi chalegi) -> build apne aap.
+# 1) *.zip root mein ho to khud extract hoti hai
+# 2) Jo project folder badla hai wahi build hota hai (nahi pata chale to sabse latest commit wala)
+# 3) google-services.json repo mein kahin bhi ho, khud sahi jagah lag jaati hai
+# 4) APK Releases mein aati hai (phone se seedha download), purani 5 se zyada hat jaati hain
+# 5) Build fail ho to Summary mein sirf error lines milti hain, wahi copy karke bhej do
+on:
+  push:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+    inputs:
+      project_dir:
+        description: 'Optional: kaunsa folder build karna hai (khali = auto)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FORCE_DIR: ${{ inputs.project_dir }}
+      BEFORE: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unpack ZIPs (root ki *.zip khud extract)
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then
+            for z in "${zips[@]}"; do
+              echo "Unpacking $z"
+              unzip -o -q "$z" -x '.github/*' '__MACOSX/*'
+              git rm -q --cached "$z" || true
+              rm -f "$z"
+            done
+            echo "UNPACKED=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Detect project (latest changed)
+        id: detect
+        run: |
+          mapfile -t PROJS < <(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path './.git/*' -not -path '*/build/*' -exec dirname {} \; | sed 's|^\./||; s|^\.$|.|' | awk '{print length" "$0}' | sort -rn | cut -d' ' -f2-)
+          [ ${#PROJS[@]} -eq 0 ] && { echo "::error::Koi Gradle project nahi mila (settings.gradle.kts missing)"; exit 1; }
+          CHANGED=$( { git diff --name-only "$BEFORE" "$GITHUB_SHA" 2>/dev/null || git show --name-only --format= HEAD; git status --porcelain | cut -c4-; } | sort -u)
+          P=""; WHY=""
+          if [ -n "$FORCE_DIR" ]; then P="$FORCE_DIR"; WHY="manual input"; fi
+          if [ -z "$P" ]; then
+            for d in "${PROJS[@]}"; do
+              if [ "$d" = "." ]; then m=$(echo "$CHANGED" | grep -v '^\.github/' | head -1); else m=$(echo "$CHANGED" | grep "^$d/" | head -1); fi
+              if [ -n "$m" ]; then P="$d"; WHY="changed file: $m"; break; fi
+            done
+          fi
+          if [ -z "$P" ]; then
+            best=0
+            for d in "${PROJS[@]}"; do
+              t=$(git log -1 --format=%ct -- "$d" 2>/dev/null); t=${t:-0}
+              if [ "$t" -ge "$best" ]; then best=$t; P="$d"; WHY="latest commit"; fi
+            done
+          fi
+          echo "dir=$P" >> "$GITHUB_OUTPUT"
+          if [ -f "$P/gradlew" ]; then echo "wrapper=true" >> "$GITHUB_OUTPUT"; else echo "wrapper=false" >> "$GITHUB_OUTPUT"; fi
+          {
+            echo "### Build target"
+            echo "Projects found: ${PROJS[*]}"
+            echo "Selected: **$P** ($WHY)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare (google-services.json + keystore)
+        run: |
+          P="${{ steps.detect.outputs.dir }}"
+          MOD=$(grep -rl "com.android.application" "$P" --include=build.gradle --include=build.gradle.kts | grep -v "^$P/build.gradle" | head -1 | xargs -r dirname)
+          [ -z "$MOD" ] && MOD=$(grep -rl "com.android.application" "$P" --include=build.gradle --include=build.gradle.kts | head -1 | xargs -r dirname)
+          echo "Android module: $MOD"
+          if grep -q "google-services" "$MOD"/build.gradle* && [ ! -f "$MOD/google-services.json" ]; then
+            F=$(find . -name google-services.json -not -path './.git/*' | head -1)
+            if [ -z "$F" ]; then
+              echo "::error::google-services.json repo mein nahi mila. Firebase se download karke upload karo."; exit 1
+            fi
+            cp "$F" "$MOD/google-services.json"
+            echo "google-services.json copied from $F"
+          fi
+          if [ -f "$MOD/google-services.json" ]; then
+            echo "Package: $(grep -m1 '"package_name"' "$MOD/google-services.json")" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ ! -f "$MOD/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$MOD/debug.keystore" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Save unpacked files to repo
+        if: env.UNPACKED == '1'
+        run: |
+          git config user.name "build-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A -- . ':!*/google-services.json' ':!google-services.json' || true
+          git add -f "$(find . -name google-services.json -not -path './.git/*' | head -1)" 2>/dev/null || true
+          git commit -m "Unpacked ZIP [skip ci]" || true
+          git push || echo "push skipped"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.detect.outputs.wrapper == 'true' && 'wrapper' || '8.7' }}
+
+      - name: Build debug APK
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          set -o pipefail
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; G=./gradlew; else G=gradle; fi
+          $G assembleDebug --stacktrace --no-daemon 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Error summary (sirf fail hone par)
+        if: failure()
+        run: |
+          {
+            echo "### ❌ Build failed - ye lines bhej do"
+            echo '```'
+            grep -E "^e: |error:|What went wrong|Execution failed|Could not|FAILURE" -A3 build.log | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect APK
+        id: apk
+        run: |
+          mkdir -p out
+          F=$(find "${{ steps.detect.outputs.dir }}" -path '*outputs/apk/debug/*.apk' | head -1)
+          NAME="$(basename "$(realpath "${{ steps.detect.outputs.dir }}")")"
+          [ "$NAME" = "$(basename "$GITHUB_WORKSPACE")" ] && NAME="app"
+          cp "$F" "out/$NAME-build${{ github.run_number }}.apk"
+          echo "file=out/$NAME-build${{ github.run_number }}.apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: out/*.apk
+
+      - name: Publish release (phone se download)
+        run: |
+          gh release create "build-${{ github.run_number }}" "${{ steps.apk.outputs.file }}" \
+            --title "Build ${{ github.run_number }}" --notes "Auto build from ${{ github.sha }}"
+          gh release list --limit 100 --json tagName -q '.[5:][].tagName' | while read -r t; do
+            gh release delete "$t" --cleanup-tag -y || true
+          done
+          echo "### ✅ APK ready: ${{ github.server_url }}/${{ github.repository }}/releases/latest" >> "$GITHUB_STEP_SUMMARY"
