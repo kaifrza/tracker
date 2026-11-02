@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationManager
+import androidx.core.location.LocationManagerCompat
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -96,6 +98,10 @@ class ChildService : Service() {
     }
 
     // ---------- Location ----------
+    private fun gpsOn(): Boolean = try {
+        LocationManagerCompat.isLocationEnabled(getSystemService(LocationManager::class.java))
+    } catch (_: Exception) { true }
+
     private fun hasLoc() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
@@ -133,6 +139,7 @@ class ChildService : Service() {
 
     private fun onLoc(l: Location) {
         lastLoc = l
+        if (U.online(this)) Prefs(this).lastSentTs = U.now()
         val (bat, chg) = U.battery(this)
         val ts = if (l.time > 0) l.time else U.now()
         root?.child("loc")?.setValue(
@@ -154,11 +161,12 @@ class ChildService : Service() {
     // ---------- Heartbeat + SMS fallback ----------
     private fun heartbeat() {
         applyMode()
+        if (U.online(this)) Prefs(this).lastSentTs = U.now()
         val (bat, chg) = U.battery(this)
         root?.child("hb")?.setValue(
             mapOf<String, Any>(
                 "ts" to U.now(), "bat" to bat, "chg" to chg,
-                "net" to U.online(this), "locOk" to hasLoc(), "mode" to curMode
+                "net" to U.online(this), "locOk" to hasLoc(), "gps" to gpsOn(), "mode" to curMode
             )
         )
         if (!U.online(this)) smsFallback()
@@ -254,8 +262,8 @@ class ChildService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, WebActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH_FG)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("Location sharing ON")
-            .setContentText("Ye phone family ke saath location share kar raha hai")
+            .setContentTitle("Location sharing is ON")
+            .setContentText("This phone is sharing its location with your family")
             .setOngoing(true)
             .setContentIntent(open)
             .build()
@@ -268,8 +276,8 @@ class ChildService : Service() {
         @Suppress("DEPRECATION")
         return Notification.Builder(this, CH_RING)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Phone ring ho raha hai")
-            .setContentText("Band karne ke liye Stop dabao")
+            .setContentTitle("This phone is ringing")
+            .setContentText("Tap STOP to silence it")
             .setOngoing(true)
             .addAction(0, "STOP", stop)
             .build()

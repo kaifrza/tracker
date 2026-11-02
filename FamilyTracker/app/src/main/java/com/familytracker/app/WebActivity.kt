@@ -8,6 +8,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.view.View
+import android.location.LocationManager
+import androidx.core.location.LocationManagerCompat
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.database.FirebaseDatabase
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +52,9 @@ class WebActivity : Activity() {
     private var acc = 0.0; private var locBat = -1
     private var hbTs = 0L; private var hbBat = -1; private var hbChg = false; private var hbNet = true
     private var mode = ""; private var ringOn = false
+    private var hbGps = true; private var hbLocOk = true; private var stopped = false
+    private var srv = true; private var lastErr = ""
+    private var infoListener: ValueEventListener? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -62,7 +73,19 @@ class WebActivity : Activity() {
             addJavascriptInterface(Bridge(), "Android")
             loadUrl("file:///android_asset/web/index.html")
         }
+        if (prefs.themeDark >= 0) applyTheme(prefs.themeDark == 1)
         setContentView(web)
+    }
+
+    private fun applyTheme(dark: Boolean) {
+        prefs.themeDark = if (dark) 1 else 0
+        val c = if (dark) 0xFF0F1115.toInt() else 0xFFF4F6FA.toInt()
+        window.statusBarColor = c
+        window.navigationBarColor = c
+        web.setBackgroundColor(c)
+        val f = window.decorView.systemUiVisibility
+        window.decorView.systemUiVisibility =
+            if (dark) f and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() else f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
     }
 
     inner class Bridge {
@@ -103,6 +126,7 @@ class WebActivity : Activity() {
                 if (on) cmd("locateNow", U.now())
             }
             "locate" -> cmd("locateNow", U.now())
+            "theme" -> applyTheme(a.optBoolean("dark"))
             "live" -> { cmd("liveUntil", U.now() + 3 * 60_000L); pushState() }
             "route" -> loadRoute()
             "perms" -> pushPerms()
@@ -129,8 +153,16 @@ class WebActivity : Activity() {
             emit("auth", JSONObject().put("ok", true).put("role", role))
             attach()
         }.addOnFailureListener {
-            emit("auth", JSONObject().put("ok", false).put("error", it.message ?: "Error"))
+            emit("auth", JSONObject().put("ok", false).put("error", friendly(it)))
         }
+    }
+
+    private fun friendly(e: Exception): String = when (e) {
+        is FirebaseNetworkException -> "No internet connection. Check your network and try again."
+        is FirebaseAuthInvalidUserException -> "No account found for this email. Tap Create account first."
+        is FirebaseAuthInvalidCredentialsException -> "Wrong email or password."
+        is FirebaseAuthUserCollisionException -> "This email already has an account. Tap Sign in instead."
+        else -> e.message ?: "Something went wrong. Try again."
     }
 
     private fun attach() {
@@ -140,6 +172,8 @@ class WebActivity : Activity() {
     private fun detach() {
         listeners.forEach { (p, l) -> root?.child(p)?.removeEventListener(l) }
         listeners.clear()
+        infoListener?.let { FirebaseDatabase.getInstance().getReference(".info/connected").removeEventListener(it) }
+        infoListener = null
         root = null
     }
 
@@ -149,6 +183,11 @@ class WebActivity : Activity() {
         root = U.ref() ?: return
         lat = prefs.lastLat; lng = prefs.lastLng; locTs = prefs.lastTs; acc = prefs.lastAcc; locBat = prefs.lastBat
         pushState() // pichli known location turant
+        infoListener = object : ValueEventListener {
+            override fun onDataChange(s: DataSnapshot) { srv = (s.value as? Boolean) ?: false; pushState() }
+            override fun onCancelled(e: DatabaseError) {}
+        }
+        FirebaseDatabase.getInstance().getReference(".info/connected").addValueEventListener(infoListener!!)
         listen("loc") { s ->
             lat = num(s, "lat"); lng = num(s, "lng"); locTs = num(s, "ts").toLong()
             acc = num(s, "acc"); locBat = num(s, "bat").toInt()
@@ -162,6 +201,9 @@ class WebActivity : Activity() {
             hbChg = (s.child("chg").value as? Boolean) ?: false
             hbNet = (s.child("net").value as? Boolean) ?: true
             mode = (s.child("mode").value as? String) ?: ""
+            hbGps = (s.child("gps").value as? Boolean) ?: true
+            hbLocOk = (s.child("locOk").value as? Boolean) ?: true
+            stopped = (s.child("stopped").value as? Boolean) ?: false
             pushState()
         }
         listen("cmd") { s -> ringOn = (s.child("ringOn").value as? Boolean) ?: false; pushState() }
@@ -174,7 +216,12 @@ class WebActivity : Activity() {
         val r = root ?: return
         val l = object : ValueEventListener {
             override fun onDataChange(s: DataSnapshot) { f(s) }
-            override fun onCancelled(e: DatabaseError) {}
+            override fun onCancelled(e: DatabaseError) {
+                lastErr = if (e.code == DatabaseError.PERMISSION_DENIED)
+                    "Permission denied by Firebase rules. Publish the database rules in the Firebase console."
+                else "Server error: ${e.message}"
+                pushState()
+            }
         }
         r.child(path).addValueEventListener(l)
         listeners.add(Pair(path, l))
@@ -192,6 +239,8 @@ class WebActivity : Activity() {
             .put("mode", mode).put("ringOn", ringOn)
             .put("smsLat", prefs.smsLat).put("smsLng", prefs.smsLng)
             .put("smsTs", prefs.smsTs).put("smsBat", prefs.smsBat)
+            .put("hbGps", hbGps).put("hbLocOk", hbLocOk).put("stopped", stopped)
+            .put("net", U.online(this)).put("srv", srv).put("err", lastErr)
         emit("state", o)
     }
 
@@ -234,11 +283,19 @@ class WebActivity : Activity() {
             .put("tracking", prefs.serviceEnabled)
             .put("phone", prefs.parentPhone)
             .put("hasPin", prefs.pin.isNotEmpty())
+            .put("gps", gpsOn())
+            .put("net", U.online(this))
+            .put("lastSent", prefs.lastSentTs)
         emit("perms", o)
     }
 
+    private fun gpsOn(): Boolean = try {
+        LocationManagerCompat.isLocationEnabled(getSystemService(LocationManager::class.java))
+    } catch (_: Exception) { true }
+
     private fun perm(n: String) {
         when (n) {
+            "gps" -> startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             "loc" -> askLocation()
             "sms" -> requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 2)
             "dnd" -> startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
@@ -255,7 +312,7 @@ class WebActivity : Activity() {
             if (!fineOk()) {
                 requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
             } else {
-                toast("Permissions > Location > Allow all the time")
+                toast("Open Permissions > Location and choose Allow all the time")
                 openAppSettings()
             }
         } else {
@@ -271,12 +328,13 @@ class WebActivity : Activity() {
 
     private fun track(a: JSONObject) {
         if (a.optBoolean("on")) {
-            if (!locOk()) { toast("Pehle Location: Allow all the time do"); return }
+            if (!locOk()) { toast("Set Location to \"Allow all the time\" first"); return }
             prefs.serviceEnabled = true
             ChildService.start(this)
             KeepAliveWorker.schedule(this)
         } else {
-            if (prefs.pin.isNotEmpty() && a.optString("pin") != prefs.pin) { toast("Galat PIN"); return }
+            if (prefs.pin.isNotEmpty() && a.optString("pin") != prefs.pin) { toast("Wrong PIN"); return }
+            U.ref()?.child("hb")?.child("stopped")?.setValue(true)
             prefs.serviceEnabled = false
             stopService(Intent(this, ChildService::class.java))
             KeepAliveWorker.cancel(this)

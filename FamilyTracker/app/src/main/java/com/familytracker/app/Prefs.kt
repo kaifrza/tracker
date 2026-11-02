@@ -51,4 +51,11 @@ class Prefs(c: Context) {
     var lastBat: Int
         get() = sp.getInt("lBat", -1)
         set(v) { sp.edit().putInt("lBat", v).apply() }
+
+    var themeDark: Int   // -1 = system/unset, 0 = light, 1 = dark
+        get() = sp.getInt("themeDark", -1)
+        set(v) { sp.edit().putInt("themeDark", v).apply() }
+    var lastSentTs: Long
+        get() = sp.getLong("sent", 0L)
+        set(v) { sp.edit().putLong("sent", v).apply() }
 }
