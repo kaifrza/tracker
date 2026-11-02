@@ -79,7 +79,7 @@ jobs:
             echo "Selected: **$P** ($WHY)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Prepare (google-services.json + keystore)
+      - name: Prepare (google-services.json + Leaflet + keystore)
         run: |
           P="${{ steps.detect.outputs.dir }}"
           MOD=$(grep -rl "com.android.application" "$P" --include=build.gradle --include=build.gradle.kts | grep -v "^$P/build.gradle" | head -1 | xargs -r dirname)
@@ -96,6 +96,14 @@ jobs:
           if [ -f "$MOD/google-services.json" ]; then
             echo "Package: $(grep -m1 '"package_name"' "$MOD/google-services.json")" >> "$GITHUB_STEP_SUMMARY"
           fi
+          LIB="$MOD/src/main/assets/web/lib"
+          mkdir -p "$LIB"
+          for f in leaflet.js leaflet.css; do
+            if [ ! -s "$LIB/$f" ]; then
+              curl -fsSL "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/$f" -o "$LIB/$f" || { echo "::error::$f download fail"; exit 1; }
+            fi
+          done
+          echo "Leaflet ready: $(ls $LIB)"
           if [ ! -f "$MOD/debug.keystore" ]; then
             keytool -genkeypair -keystore "$MOD/debug.keystore" -storepass android -keypass android \
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=Android Debug,O=Android,C=US"
