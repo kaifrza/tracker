@@ -7,40 +7,156 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
+import android.view.View
 import android.widget.*
 import androidx.core.content.ContextCompat
 
 class ChildActivity : Activity() {
-    private val rows = mutableListOf<Triple<Button, String, () -> Boolean>>()
-    private lateinit var info: TextView
+    private class Row(val title: String, val hint: String, val check: () -> Boolean, val action: () -> Unit) {
+        lateinit var badge: TextView
+    }
+
+    private lateinit var p: Pal
+    private lateinit var prefs: Prefs
+    private val rows = mutableListOf<Row>()
+    private lateinit var status: TextView
+    private lateinit var sub: TextView
+    private lateinit var toggle: TextView
     private lateinit var phone: EditText
     private lateinit var pin: EditText
-    private lateinit var prefs: Prefs
 
-    private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
-    private fun locOk() = granted(Manifest.permission.ACCESS_FINE_LOCATION) &&
-        (Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+    private fun granted(x: String) = ContextCompat.checkSelfPermission(this, x) == PackageManager.PERMISSION_GRANTED
+    private fun fineOk() = granted(Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun locOk() = fineOk() && (Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = Prefs(this)
+        p = Pal(this)
+
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setPadding(dp(16), dp(20), dp(16), dp(28))
         }
-        setContentView(ScrollView(this).apply { addView(col) })
+        setContentView(ScrollView(this).apply { setBackgroundColor(p.bg); addView(col) })
 
-        col.addView(TextView(this).apply { text = "Child phone setup"; textSize = 22f })
-        info = TextView(this).apply { setPadding(0, dp(8), 0, dp(12)) }
-        col.addView(info)
+        // Hero card
+        val hero = cardBox(p)
+        status = label("", 22f, p.text, true)
+        sub = label("Ye phone family ke saath location share karta hai", 13f, p.sub)
+        hero.addView(status)
+        hero.addView(sub, lpm(top = 4))
+        toggle = pill("", p.accent, Color.WHITE) { onToggle() }
+        hero.addView(toggle, lpm(top = 16))
+        col.addView(hero)
 
-        addRow(col, "1. Location: Allow all the time", { locOk() }) {
+        // Setup rows
+        col.addView(label("SETUP (sirf ek baar)", 12f, p.sub, true), lpm(top = 22))
+        val setup = cardBox(p)
+        rows.add(Row("Location", "\"Allow all the time\" chuno", { locOk() }) { askLocation() })
+        rows.add(Row("SMS", "Net band ho to SMS se location. Grey ho to ⋮ > Allow restricted settings",
+            { granted(Manifest.permission.SEND_SMS) }) { requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 2) })
+        rows.add(Row("Do Not Disturb", "Silent mode mein bhi ring bajegi",
+            { getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted }) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        })
+        rows.add(Row("Battery", "\"No restrictions\" / Allow chuno",
+            { getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) }) {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            } catch (_: Exception) { openAppSettings() }
+        })
+        rows.add(Row("Autostart", "Redmi/Vivo: Autostart ON karo (manual)", { prefs.autostartDone }) {
+            prefs.autostartDone = true
+            openAutostart()
+        })
+        rows.forEachIndexed { i, r ->
+            if (i > 0) setup.addView(View(this).apply { setBackgroundColor(p.field) }, lpm(-1, 1, 0))
+            setup.addView(buildRow(r))
+        }
+        col.addView(setup, lpm(top = 8))
+        col.addView(label("Tip: Recent apps mein is app ko neeche kheench kar 🔒 lock karo.", 12f, p.sub), lpm(top = 8))
+
+        // Settings
+        col.addView(label("SETTINGS", 12f, p.sub, true), lpm(top = 22))
+        val set = cardBox(p)
+        phone = input("Parent ka mobile number (SMS ke liye)", p, InputType.TYPE_CLASS_PHONE).apply { setText(prefs.parentPhone) }
+        set.addView(phone)
+        pin = input("Stop PIN (optional)", p, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        set.addView(pin, lpm(top = 10))
+        set.addView(pill("Save", p.field, p.text) {
+            prefs.parentPhone = phone.text.toString().trim()
+            if (pin.text.isNotEmpty()) prefs.pin = pin.text.toString()
+            toast("Save ho gaya")
+        }, lpm(top = 12))
+        col.addView(set, lpm(top = 8))
+    }
+
+    private fun buildRow(r: Row): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+            setOnClickListener { r.action() }
+        }
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        left.addView(label(r.title, 15f, p.text, true))
+        left.addView(label(r.hint, 12f, p.sub))
+        row.addView(left, lpm(0, -2, 0, 1f))
+        r.badge = TextView(this).apply { textSize = 13f; gravity = Gravity.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        row.addView(r.badge)
+        return row
+    }
+
+    override fun onResume() { super.onResume(); refresh() }
+
+    private fun refresh() {
+        for (r in rows) {
+            val done = r.check()
+            r.badge.apply {
+                if (done) {
+                    text = "✓ Done"; setTextColor(p.ok); background = null; setPadding(dp(8), dp(6), dp(8), dp(6))
+                } else {
+                    text = "Allow"; setTextColor(Color.WHITE); background = rounded(p.accent, 10)
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                }
+            }
+        }
+        val on = prefs.serviceEnabled
+        status.text = if (on) "● Tracking ON" else "● Tracking OFF"
+        status.setTextColor(if (on) p.ok else p.bad)
+        toggle.text = if (on) "■  STOP tracking" else "▶  START tracking"
+        toggle.background = rounded(if (on) p.bad else p.accent, 14)
+    }
+
+    private fun onToggle() {
+        if (prefs.serviceEnabled) { if (prefs.pin.isEmpty()) stopAll() else askPin(); return }
+        prefs.parentPhone = phone.text.toString().trim()
+        if (!locOk()) { toast("Pehle Location: Allow all the time do"); return }
+        prefs.serviceEnabled = true
+        ChildService.start(this)
+        KeepAliveWorker.schedule(this)
+        refresh()
+    }
+
+    private fun askLocation() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Android 11+: pehle normal location, phir "all the time" Settings se
+            if (!fineOk()) {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+            } else {
+                toast("Permissions > Location > Allow all the time")
+                openAppSettings()
+            }
+        } else {
             requestPermissions(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -49,75 +165,6 @@ class ChildActivity : Activity() {
                 ), 1
             )
         }
-        addRow(col, "2. SMS permission (net band hone par)", { granted(Manifest.permission.SEND_SMS) }) {
-            requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 2)
-        }
-        addRow(col, "3. Do Not Disturb access (silent mein ring)", {
-            getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
-        }) { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
-        addRow(col, "4. Battery: No restrictions", {
-            getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        }) {
-            try {
-                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-            } catch (_: Exception) { openAppSettings() }
-        }
-        addRow(col, "5. Autostart ON (Redmi/Vivo) - manual", { prefs.autostartDone }) {
-            prefs.autostartDone = true
-            openAutostart()
-        }
-        col.addView(TextView(this).apply {
-            text = "Tip: Recent apps mein is app ko neeche kheench kar LOCK karo."
-            setPadding(0, dp(4), 0, dp(12))
-        })
-
-        phone = EditText(this).apply {
-            hint = "Parent ka mobile number (SMS fallback ke liye)"
-            inputType = InputType.TYPE_CLASS_PHONE
-            setText(prefs.parentPhone)
-        }
-        col.addView(phone)
-        pin = EditText(this).apply {
-            hint = "Stop PIN (optional)"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        }
-        col.addView(pin)
-        col.addView(Button(this).apply {
-            text = "PIN save karo"
-            setOnClickListener { prefs.pin = pin.text.toString(); toast("PIN save ho gaya") }
-        })
-
-        col.addView(Button(this).apply {
-            text = "▶ START tracking"
-            setOnClickListener {
-                prefs.parentPhone = phone.text.toString().trim()
-                if (!locOk()) { toast("Pehle Location permission do"); return@setOnClickListener }
-                prefs.serviceEnabled = true
-                ChildService.start(this@ChildActivity)
-                KeepAliveWorker.schedule(this@ChildActivity)
-                refresh()
-                toast("Tracking chalu")
-            }
-        })
-        col.addView(Button(this).apply {
-            text = "■ STOP tracking"
-            setOnClickListener {
-                if (prefs.pin.isEmpty()) stopAll() else askPin()
-            }
-        })
-    }
-
-    override fun onResume() { super.onResume(); refresh() }
-
-    private fun refresh() {
-        rows.forEach { (btn, label, check) -> btn.text = (if (check()) "✅ " else "⬜ ") + label }
-        info.text = if (prefs.serviceEnabled) "Status: 🟢 Tracking ON" else "Status: 🔴 Tracking OFF"
-    }
-
-    private fun addRow(col: LinearLayout, label: String, check: () -> Boolean, action: () -> Unit) {
-        val btn = Button(this).apply { isAllCaps = false; setOnClickListener { action() } }
-        col.addView(btn)
-        rows.add(Triple(btn, label, check))
     }
 
     private fun stopAll() {
@@ -147,16 +194,13 @@ class ChildActivity : Activity() {
             ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")
         )
         for (t in targets) {
-            try {
-                startActivity(Intent().setComponent(t))
-                return
-            } catch (_: Exception) {}
+            try { startActivity(Intent().setComponent(t)); return } catch (_: Exception) {}
         }
         openAppSettings()
     }
 
-    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
-        super.onRequestPermissionsResult(rc, p, r)
+    override fun onRequestPermissionsResult(rc: Int, perms: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(rc, perms, r)
         refresh()
     }
 

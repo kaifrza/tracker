@@ -34,4 +34,21 @@ class Prefs(c: Context) {
     var smsBat: Int
         get() = sp.getInt("sBat", -1)
         set(v) { sp.edit().putInt("sBat", v).apply() }
+
+    // Parent side: last known (internet) location cache - app kholte hi turant dikhane ke liye
+    var lastTs: Long
+        get() = sp.getLong("lTs", 0L)
+        set(v) { sp.edit().putLong("lTs", v).apply() }
+    var lastLat: Double
+        get() = sp.getString("lLat", "0")?.toDoubleOrNull() ?: 0.0
+        set(v) { sp.edit().putString("lLat", v.toString()).apply() }
+    var lastLng: Double
+        get() = sp.getString("lLng", "0")?.toDoubleOrNull() ?: 0.0
+        set(v) { sp.edit().putString("lLng", v.toString()).apply() }
+    var lastAcc: Double
+        get() = sp.getString("lAcc", "0")?.toDoubleOrNull() ?: 0.0
+        set(v) { sp.edit().putString("lAcc", v.toString()).apply() }
+    var lastBat: Int
+        get() = sp.getInt("lBat", -1)
+        set(v) { sp.edit().putInt("lBat", v).apply() }
 }

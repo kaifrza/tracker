@@ -2,59 +2,92 @@ package com.familytracker.app
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
-import android.view.View
+import android.view.Gravity
 import android.widget.*
 import com.google.firebase.auth.FirebaseAuth
 
 class MainActivity : Activity() {
     private val auth by lazy { FirebaseAuth.getInstance() }
+    private lateinit var p: Pal
     private lateinit var email: EditText
     private lateinit var pass: EditText
     private lateinit var msg: TextView
-    private lateinit var rbParent: RadioButton
+    private lateinit var tabParent: TextView
+    private lateinit var tabChild: TextView
+    private var isParent = true
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val p = Prefs(this)
-        if (auth.currentUser != null && p.role.isNotEmpty()) { go(p.role); return }
+        val pr = Prefs(this)
+        if (auth.currentUser != null && pr.role.isNotEmpty()) { go(pr.role); return }
+        p = Pal(this)
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(40), dp(24), dp(24))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), dp(48), dp(22), dp(24))
         }
-        col.addView(TextView(this).apply { text = "Family Tracker"; textSize = 26f })
-        col.addView(TextView(this).apply {
-            text = "Dono phones par SAME email/password se login karo."
-            setPadding(0, dp(8), 0, dp(16))
-        })
-        email = EditText(this).apply { hint = "Email"; inputType = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS or InputType.TYPE_CLASS_TEXT }
-        pass = EditText(this).apply { hint = "Password (6+)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        col.addView(email); col.addView(pass)
+        col.addView(label("📍", 44f, p.text))
+        col.addView(label("Family Tracker", 26f, p.text, true), lpm(top = 6))
+        col.addView(label("Apne parivaar ka phone, apne control mein", 14f, p.sub), lpm(top = 4))
 
-        rbParent = RadioButton(this).apply { text = "Ye PARENT phone hai (A)"; id = View.generateViewId(); isChecked = true }
-        val rbChild = RadioButton(this).apply { text = "Ye CHILD phone hai (B)"; id = View.generateViewId() }
-        col.addView(RadioGroup(this).apply { addView(rbParent); addView(rbChild) })
+        val card = cardBox(p)
+        card.addView(label("Dono phones par SAME email aur password", 13f, p.sub))
+        email = input("Email", p, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        pass = input("Password (6+ characters)", p, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        card.addView(email, lpm(top = 12))
+        card.addView(pass, lpm(top = 10))
 
-        col.addView(Button(this).apply { text = "Login"; setOnClickListener { sign(false) } })
-        col.addView(Button(this).apply { text = "Naya account banao"; setOnClickListener { sign(true) } })
-        msg = TextView(this)
-        col.addView(msg)
-        setContentView(ScrollView(this).apply { addView(col) })
+        card.addView(label("Ye phone kaunsa hai?", 13f, p.sub), lpm(top = 16))
+        val seg = LinearLayout(this).apply { background = rounded(p.field, 14); setPadding(dp(4), dp(4), dp(4), dp(4)) }
+        tabParent = tab("Parent (A)") { isParent = true; paintTabs() }
+        tabChild = tab("Child (B)") { isParent = false; paintTabs() }
+        seg.addView(tabParent, lpm(0, -2, 0, 1f))
+        seg.addView(tabChild, lpm(0, -2, 0, 1f))
+        card.addView(seg, lpm(top = 8))
+        paintTabs()
+
+        card.addView(pill("Login", p.accent, Color.WHITE) { sign(false) }, lpm(top = 18))
+        val create = label("Naya account banao", 14f, p.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(4))
+            setOnClickListener { sign(true) }
+        }
+        card.addView(create)
+        msg = label("", 13f, p.bad).apply { gravity = Gravity.CENTER }
+        card.addView(msg, lpm(top = 6))
+
+        col.addView(card, lpm(top = 24))
+        setContentView(ScrollView(this).apply { setBackgroundColor(p.bg); addView(col) })
+    }
+
+    private fun tab(t: String, onClick: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 14f; gravity = Gravity.CENTER
+        setPadding(dp(8), dp(10), dp(8), dp(10))
+        setOnClickListener { onClick() }
+    }
+
+    private fun paintTabs() {
+        for ((v, sel) in listOf(tabParent to isParent, tabChild to !isParent)) {
+            v.background = if (sel) rounded(p.accent, 11) else null
+            v.setTextColor(if (sel) Color.WHITE else p.sub)
+        }
     }
 
     private fun sign(create: Boolean) {
         val e = email.text.toString().trim()
         val pw = pass.text.toString()
         if (e.isEmpty() || pw.length < 6) { msg.text = "Email aur 6+ character password daalo"; return }
-        msg.text = "Please wait..."
+        msg.setTextColor(p.sub); msg.text = "Please wait..."
         val t = if (create) auth.createUserWithEmailAndPassword(e, pw) else auth.signInWithEmailAndPassword(e, pw)
         t.addOnSuccessListener {
-            val role = if (rbParent.isChecked) "parent" else "child"
+            val role = if (isParent) "parent" else "child"
             Prefs(this).role = role
             go(role)
-        }.addOnFailureListener { msg.text = "Error: ${it.message}" }
+        }.addOnFailureListener { msg.setTextColor(p.bad); msg.text = it.message ?: "Error" }
     }
 
     private fun go(role: String) {
