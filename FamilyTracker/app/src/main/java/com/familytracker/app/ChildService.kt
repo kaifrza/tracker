@@ -251,7 +251,7 @@ class ChildService : Service() {
     }
 
     private fun fgNotif(): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, ChildActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, WebActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH_FG)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle("Location sharing ON")

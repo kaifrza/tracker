@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Family Tracker</title>
+<link rel="stylesheet" href="lib/leaflet.css">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--text:#14171c;--sub:#5f6b7a;--field:#ebeef4;--accent:#3d7bff;--ok:#22b573;--bad:#e5484d;--warn:#f5a524;--shadow:0 8px 28px rgba(20,30,50,.16);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1115;--card:#1a1d24;--text:#edeff3;--sub:#9aa3b2;--field:#242833;--shadow:0 8px 28px rgba(0,0,0,.5)}}
+:root[data-theme=dark]{--bg:#0f1115;--card:#1a1d24;--text:#edeff3;--sub:#9aa3b2;--field:#242833;--shadow:0 8px 28px rgba(0,0,0,.5)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input{font:inherit;color:inherit}
+#app{position:relative;height:100%;overflow:hidden}
+.screen{display:none;position:absolute;inset:0;overflow-y:auto;padding:20px 16px 32px}
+.screen.on{display:block}
+.card{background:var(--card);border-radius:20px;padding:16px;box-shadow:0 2px 10px rgba(20,30,50,.07)}
+h1{font-size:26px;margin:0}h2{font-size:19px;margin:0}
+small,.sub{color:var(--sub);font-size:13px}
+.btn{border:0;border-radius:14px;padding:14px 16px;font-weight:650;display:flex;gap:8px;align-items:center;justify-content:center;width:100%;transition:transform .12s,opacity .12s}
+.btn:active{transform:scale(.97);opacity:.9}
+.primary{background:var(--accent);color:#fff}.danger{background:var(--bad);color:#fff}.ghost{background:var(--field)}
+input{width:100%;border:0;background:var(--field);border-radius:12px;padding:13px 14px;outline:2px solid transparent}
+input:focus{outline-color:var(--accent)}
+.stack>*+*{margin-top:10px}
+/* login */
+#s-login{text-align:center;padding-top:56px}
+.logo{width:72px;height:72px;border-radius:22px;background:linear-gradient(135deg,#3d7bff,#7a5cff);display:grid;place-items:center;color:#fff;margin:0 auto 14px;box-shadow:0 10px 24px rgba(61,123,255,.4)}
+.seg{display:flex;background:var(--field);border-radius:14px;padding:4px}
+.seg button{flex:1;border:0;background:none;border-radius:11px;padding:10px;font-weight:600;color:var(--sub)}
+.seg button.on{background:var(--accent);color:#fff}
+.link{background:none;border:0;color:var(--accent);font-weight:650;padding:12px}
+#err{color:var(--bad);font-size:13px;min-height:18px}
+/* parent */
+#s-parent{padding:0;overflow:hidden}
+#map{position:absolute;inset:0;z-index:0;background:#dfe5ee}
+@media (prefers-color-scheme:dark){#map{background:#14171c}}
+.chip{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:600;background:var(--card);border-radius:999px;padding:9px 16px;font-weight:650;display:flex;gap:8px;align-items:center;box-shadow:var(--shadow);white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--sub)}
+.dot.on{background:var(--ok);box-shadow:0 0 0 4px rgba(34,181,115,.25)}.dot.off{background:var(--bad)}
+.fabs{position:absolute;right:12px;top:64px;z-index:600;display:flex;flex-direction:column;gap:10px}
+.fab{width:46px;height:46px;border-radius:50%;border:0;background:var(--card);display:grid;place-items:center;box-shadow:var(--shadow)}
+.fab.act{background:var(--accent);color:#fff}
+#menu{position:absolute;right:66px;top:64px;z-index:700;background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
+#menu button{border:0;background:none;padding:13px 20px;font-weight:600;color:var(--bad)}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:600;background:var(--card);border-radius:26px 26px 0 0;padding:10px 20px 20px;box-shadow:var(--shadow)}
+.grab{width:40px;height:4px;border-radius:2px;background:var(--field);margin:0 auto 12px}
+.hd{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.batt{display:flex;align-items:center;gap:6px;font-weight:700;background:var(--field);border-radius:999px;padding:6px 12px}
+.bi{width:22px;height:11px;border:2px solid currentColor;border-radius:3px;position:relative;padding:1px}
+.bi i{display:block;height:100%;border-radius:1px;background:currentColor}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 14px}
+.tag{font-size:12px;font-weight:600;background:var(--field);color:var(--sub);border-radius:999px;padding:5px 10px}
+.tag.ok{color:var(--ok)}.tag.bad{color:var(--bad)}.tag.warn{color:var(--warn)}
+.btns{display:flex;gap:10px}.btns .btn:first-child{flex:2}.btns .btn:last-child{flex:1}
+.attr{text-align:center;font-size:10px;color:var(--sub);margin-top:10px;opacity:.8}
+.me{width:24px;height:24px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);animation:pulse 2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(61,123,255,.55)}100%{box-shadow:0 0 0 22px rgba(61,123,255,0)}}
+.mockgrid{position:absolute;inset:0;background:linear-gradient(90deg,rgba(120,130,150,.12) 1px,transparent 1px) 0 0/46px 46px,linear-gradient(rgba(120,130,150,.12) 1px,transparent 1px) 0 0/46px 46px}
+.mockroad{position:absolute;background:rgba(255,255,255,.7);border-radius:6px}
+@media (prefers-color-scheme:dark){.mockroad{background:rgba(255,255,255,.1)}}
+/* child */
+.hero{text-align:left}
+.big{font-size:24px;font-weight:750;margin-bottom:2px}
+.cap{font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--sub);margin:22px 4px 8px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 0;border-top:1px solid var(--field)}
+.row:first-child{border-top:0}.row small{display:block}
+.allow{background:var(--accent);color:#fff;border-radius:10px;padding:8px 14px;font-weight:650;font-size:13px}
+.done{color:var(--ok);font-weight:650;font-size:13px;display:flex;align-items:center;gap:4px}
+#modal{position:absolute;inset:0;z-index:900;background:rgba(0,0,0,.5);display:none;place-items:center;padding:24px}
+#modal.on{display:grid}
+#toast{position:absolute;left:50%;bottom:28px;transform:translate(-50%,20px);z-index:1000;background:#222;color:#fff;border-radius:12px;padding:10px 16px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;max-width:86%;text-align:center}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+.leaflet-container{font:inherit;background:transparent}
+</style>
+</head>
+<body>
+<div id="app">
+
+<section class="screen on" id="s-login">
+  <div class="logo"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></div>
+  <h1>Family Tracker</h1>
+  <p class="sub" style="margin:6px 0 22px">Apne parivaar ka phone, apne control mein</p>
+  <div class="card stack" style="text-align:left">
+    <small>Dono phones par SAME email aur password</small>
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <input id="pass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password">
+    <small style="display:block;margin-top:14px">Ye phone kaunsa hai?</small>
+    <div class="seg"><button data-role="parent" class="on">Parent (A)</button><button data-role="child">Child (B)</button></div>
+    <button class="btn primary" id="login" style="margin-top:16px">Login</button>
+    <div style="text-align:center"><button class="link" id="create">Naya account banao</button></div>
+    <div id="err" style="text-align:center"></div>
+  </div>
+  <p class="sub" id="pv" style="margin-top:18px;display:none">Preview mode: ye demo data hai</p>
+</section>
+
+<section class="screen" id="s-parent">
+  <div id="map"></div>
+  <div class="chip"><i class="dot" id="cdot"></i><span id="ctext">Connecting...</span></div>
+  <div class="fabs">
+    <button class="fab" id="bCenter" aria-label="Center"></button>
+    <button class="fab" id="bRoute" aria-label="Route"></button>
+    <button class="fab" id="bMenu" aria-label="Menu"></button>
+  </div>
+  <div id="menu" hidden><button id="bOut">Logout</button></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="hd">
+      <div style="min-width:0"><h2>B ka phone</h2><small id="sLoc">Location ka intezaar...</small></div>
+      <div class="batt" id="bat"><span class="bi"><i id="batFill" style="width:0"></i></span><span id="batT">--</span></div>
+    </div>
+    <div class="meta" id="meta"></div>
+    <div class="btns">
+      <button class="btn primary" id="bRing"></button>
+      <button class="btn ghost" id="bLoc"></button>
+    </div>
+    <div class="attr">© OpenStreetMap contributors © CARTO</div>
+  </div>
+</section>
+
+<section class="screen" id="s-child">
+  <div class="card hero">
+    <div class="big" id="tstat">Tracking OFF</div>
+    <small>Ye phone family ke saath location share karta hai</small>
+    <button class="btn primary" id="ttog" style="margin-top:16px"></button>
+  </div>
+  <div class="cap">SETUP (sirf ek baar)</div>
+  <div class="card" id="rows"></div>
+  <small style="display:block;margin:8px 4px 0">Tip: Recent apps mein is app ko neeche kheench kar lock karo.</small>
+  <div class="cap">SETTINGS</div>
+  <div class="card stack">
+    <input id="phone" type="tel" placeholder="Parent ka mobile number (SMS ke liye)">
+    <input id="pin" type="password" inputmode="numeric" placeholder="Stop PIN (optional)">
+    <button class="btn ghost" id="save">Save</button>
+  </div>
+</section>
+
+<div id="modal"><div class="card stack" style="width:100%;max-width:320px">
+  <h2>PIN daalo</h2><input id="mpin" type="password" inputmode="numeric" placeholder="PIN">
+  <div class="btns"><button class="btn ghost" id="mNo" style="flex:1">Cancel</button><button class="btn primary" id="mOk" style="flex:1">Stop</button></div>
+</div></div>
+<div id="toast"></div>
+</div>
+
+<script src="lib/leaflet.js"></script>
+<script>
+(()=>{
+const NATIVE=!!window.Android,$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const IC={pin:'<path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',bell:'<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',target:'<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/>',route:'<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',dots:'<circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/>',check:'<path d="M5 12l5 5 9-10"/>'};
+const ico=(k,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+let role='',st={},perms={},routeOn=false,selRole='parent';
+const send=(n,a)=>{a=a||{};NATIVE?Android.call(n,JSON.stringify(a)):mock(n,a)};
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('on'),2600)};
+const ago=t=>{if(!t)return'never';const s=Math.max(0,(Date.now()-t)/1000|0);return s<60?s+'s ago':s<3600?(s/60|0)+' min ago':s<86400?(s/3600|0)+' h ago':(s/86400|0)+' d ago'};
+const show=id=>{$$('.screen').forEach(e=>e.classList.toggle('on',e.id==='s-'+id));if(id==='parent')initMap()};
+
+/* ---------- Map (Leaflet in app, mock in browser preview) ---------- */
+let M=null;
+function initMap(){
+  if(M){M.inv&&M.inv();return}
+  const dark=matchMedia('(prefers-color-scheme: dark)').matches,box=$('#map');
+  if(window.L){
+    const m=L.map(box,{zoomControl:false,attributionControl:false,zoomSnap:.5,fadeAnimation:true}).setView([20.59,78.96],5);
+    const r=devicePixelRatio>1?'@2x':'';
+    L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark?'dark_all':'rastertiles/voyager'}/{z}/{x}/{y}${r}.png`,{subdomains:'abcd',maxZoom:20,keepBuffer:4,updateWhenIdle:false}).addTo(m);
+    let mk=null,ci=null,line=null,raf=0,first=true;
+    M={inv:()=>m.invalidateSize(),
+      set(la,ln,acc){
+        const to=[la,ln];
+        if(!mk){ci=L.circle(to,{radius:acc||1,color:'#3d7bff',weight:1,fillOpacity:.12}).addTo(m);mk=L.marker(to,{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[24,24]}),interactive:false}).addTo(m)}
+        ci.setRadius(acc>5?acc:1);ci.setLatLng(to);
+        if(first){m.setView(to,16);first=false;mk.setLatLng(to);return}
+        const f0=mk.getLatLng(),t0=performance.now();cancelAnimationFrame(raf);
+        const step=t=>{const f=Math.min(1,(t-t0)/700);mk.setLatLng([f0.lat+(la-f0.lat)*f,f0.lng+(ln-f0.lng)*f]);if(f<1)raf=requestAnimationFrame(step)};raf=requestAnimationFrame(step)},
+      center(){mk?m.flyTo(mk.getLatLng(),17,{duration:.6}):toast('Abhi location nahi hai')},
+      route(p){if(line){m.removeLayer(line);line=null}if(p&&p.length>1){line=L.polyline(p,{color:'#3d7bff',weight:5,opacity:.9}).addTo(m);m.fitBounds(line.getBounds(),{padding:[60,260]})}}};
+  }else{
+    box.innerHTML='<div class="mockgrid"></div><div class="mockroad" style="left:0;right:0;top:38%;height:16px"></div><div class="mockroad" style="top:0;bottom:0;left:58%;width:16px"></div><div class="mockroad" style="left:0;right:0;top:66%;height:8px;transform:rotate(-8deg)"></div><div class="me" id="mme" style="position:absolute;left:50%;top:38%;margin:-12px"></div>';
+    let o=null;
+    M={set(la,ln){if(!o)o=[la,ln];const me=$('#mme');me.style.transition='left .7s,top .7s';me.style.left=`calc(50% + ${(ln-o[1])*60000}px)`;me.style.top=`calc(38% - ${(la-o[0])*60000}px)`},center(){toast('Preview: asli map APK mein dikhega')},route(p){toast(p&&p.length?'Route (preview)':'')}};
+  }
+}
+
+/* ---------- Parent ---------- */
+function rP(){
+  const n=Date.now();let la=st.lat,ln=st.lng,ts=st.ts||0,src='Internet';
+  if((st.smsTs||0)>ts){la=st.smsLat;ln=st.smsLng;ts=st.smsTs;src='SMS'}
+  const alive=Math.max(st.hbTs||0,st.ts||0),on=alive>0&&n-alive<12*6e4;
+  $('#cdot').className='dot '+(on?'on':alive?'off':'');
+  $('#ctext').textContent=on?'B Online':alive?'B Offline · '+ago(alive):'B ka data nahi aaya';
+  const b=(st.hbTs>0?st.hbBat:src==='SMS'?st.smsBat:st.bat);const bv=b>=0?b:-1;
+  $('#batT').textContent=bv>=0?bv+'%':'--';$('#batFill').style.width=Math.max(0,bv)+'%';
+  $('#bat').style.color=bv>=0&&bv<=15&&!st.hbChg?'var(--bad)':'';
+  $('#sLoc').textContent=ts?`Location ${ago(ts)} · via ${src}`+(src==='Internet'&&st.acc?` · ±${Math.round(st.acc)} m`:''):'B par START tracking dabao';
+  const tags=[];
+  if(!on&&alive)tags.push(['bad','Net band: SMS se location aayegi']);
+  else if(st.mode==='live')tags.push(['ok','Live (har 5 sec)']);
+  else if(st.mode==='low')tags.push(['warn','Battery saver']);
+  else if(on)tags.push(['ok','Normal mode']);
+  if(st.hbChg)tags.push(['','Charging']);
+  if(on&&st.hbNet===false)tags.push(['warn','B ka net nahi']);
+  $('#meta').innerHTML=tags.map(t=>`<span class="tag ${t[0]}">${t[1]}</span>`).join('');
+  const r=$('#bRing');r.className='btn '+(st.ringOn?'danger':'primary');r.innerHTML=ico(st.ringOn?'stop':'bell')+(st.ringOn?'Ring band karo':'Ring karo');
+  if(ts&&M)M.set(la,ln,src==='Internet'?st.acc:0);
+}
+
+/* ---------- Child ---------- */
+const ROWS=[['loc','Location','Allow all the time chuno'],['sms','SMS','Net band ho to SMS se location'],['dnd','Do Not Disturb','Silent mode mein bhi ring'],['battery','Battery','No restrictions chuno'],['autostart','Autostart','Redmi/Vivo: Autostart ON karo']];
+function rC(){
+  $('#rows').innerHTML=ROWS.map(([k,t,h])=>`<div class="row" data-k="${k}"><div><b>${t}</b><small>${h}</small></div>${perms[k]?'<span class="done">'+ico('check',16)+'Done</span>':'<span class="allow">Allow</span>'}</div>`).join('');
+  const on=!!perms.tracking;$('#tstat').textContent=on?'● Tracking ON':'● Tracking OFF';$('#tstat').style.color=on?'var(--ok)':'var(--bad)';
+  const b=$('#ttog');b.className='btn '+(on?'danger':'primary');b.textContent=on?'■  STOP tracking':'▶  START tracking';
+  if(document.activeElement!==$('#phone'))$('#phone').value=perms.phone||'';
+}
+
+/* ---------- Events from native ---------- */
+const H={
+  boot(d){if(d.loggedIn){role=d.role;enter()}else show('login')},
+  auth(d){if(d.ok){role=d.role;enter()}else $('#err').textContent=d.error||'Error'},
+  state(d){st=d;if(role==='parent')rP()},
+  perms(d){perms=d;if(role==='child')rC()},
+  route(d){routeOn=!!(d.pts&&d.pts.length>1);M&&M.route(d.pts);$('#bRoute').classList.toggle('act',routeOn);if(!routeOn)toast('Route data abhi kam hai');else toast(d.pts.length+' points, pichle 24 ghante')},
+  toast(d){toast(d.m)}
+};
+window.onNative=(n,j)=>{try{const f=H[n];f&&f(j?JSON.parse(j):{})}catch(e){console.error(e)}};
+
+function enter(){
+  show(role==='parent'?'parent':'child');
+  if(role==='parent'){send('live');rP()}else send('perms');
+}
+
+/* ---------- Wiring ---------- */
+$('#bCenter').innerHTML=ico('target');$('#bRoute').innerHTML=ico('route');$('#bMenu').innerHTML=ico('dots');
+$('#bLoc').innerHTML=ico('pin')+'Abhi';
+$$('.seg button').forEach(b=>b.onclick=()=>{selRole=b.dataset.role;$$('.seg button').forEach(x=>x.classList.toggle('on',x===b))});
+const auth=c=>{const e=$('#email').value.trim(),p=$('#pass').value;if(!e||p.length<6){$('#err').textContent='Email aur 6+ character password daalo';return}$('#err').textContent='Please wait...';send('login',{email:e,pass:p,create:c,role:selRole})};
+$('#login').onclick=()=>auth(false);$('#create').onclick=()=>auth(true);
+$('#bCenter').onclick=()=>M&&M.center();
+$('#bRoute').onclick=()=>{if(routeOn){routeOn=false;M&&M.route(null);$('#bRoute').classList.remove('act')}else send('route')};
+$('#bMenu').onclick=e=>{e.stopPropagation();$('#menu').hidden=!$('#menu').hidden};
+document.addEventListener('click',()=>{$('#menu').hidden=true});
+$('#bOut').onclick=()=>{send('logout');role='';show('login')};
+$('#bRing').onclick=()=>{st.ringOn=!st.ringOn;rP();send('ring',{on:!!st.ringOn})};
+$('#bLoc').onclick=()=>{send('locate');toast('B se location maangi')};
+$('#rows').onclick=e=>{const r=e.target.closest('.row');if(r)send('perm',{name:r.dataset.k})};
+$('#ttog').onclick=()=>{if(perms.tracking&&perms.hasPin){$('#mpin').value='';$('#modal').classList.add('on')}else send('track',{on:!perms.tracking})};
+$('#mNo').onclick=()=>$('#modal').classList.remove('on');
+$('#mOk').onclick=()=>{send('track',{on:false,pin:$('#mpin').value});$('#modal').classList.remove('on')};
+$('#save').onclick=()=>{send('save',{phone:$('#phone').value.trim(),pin:$('#pin').value});$('#pin').value='';toast('Save ho gaya')};
+setInterval(()=>{if(role==='parent'){send('live');rP()}},30000);
+
+/* ---------- Browser preview mock (APK mein use nahi hota) ---------- */
+let sim=null;
+function startSim(){
+  let la=28.6139,ln=77.2090,k=0;const now=Date.now();
+  const tick=()=>{k++;la+=.00018;ln+=.00012;const t=Date.now();H.state({lat:la,lng:ln,ts:t,acc:18,bat:Math.max(8,63-(k>>3)),hbTs:t,hbBat:Math.max(8,63-(k>>3)),hbChg:false,hbNet:true,mode:'live',ringOn:sim&&sim.ring,smsTs:0})};
+  sim={ring:false};tick();setInterval(tick,3000);
+}
+const MP={loc:0,sms:0,dnd:0,battery:0,autostart:0,tracking:false,phone:'',hasPin:false};
+function mock(n,a){
+  if(n==='boot'){$('#pv').style.display='block';setTimeout(()=>H.boot({loggedIn:false}),150)}
+  else if(n==='login')setTimeout(()=>{H.auth({ok:true,role:a.role});if(a.role==='parent')startSim()},500);
+  else if(n==='ring'){sim.ring=a.on}
+  else if(n==='route')setTimeout(()=>H.route({pts:[[28.6,77.2],[28.605,77.21],[28.61,77.2],[28.6139,77.209]]}),300);
+  else if(n==='perms')H.perms({...MP});
+  else if(n==='perm'){MP[a.name]=1;H.perms({...MP})}
+  else if(n==='track'){if(a.on&&!MP.loc){toast('Pehle Location: Allow all the time do');return}MP.tracking=a.on;H.perms({...MP})}
+  else if(n==='save'){MP.phone=a.phone;MP.hasPin=!!a.pin||MP.hasPin;H.perms({...MP})}
+}
+send('boot');
+})();
+</script>
+</body>
+</html>
