@@ -73,7 +73,6 @@ jobs:
             done
           fi
           echo "dir=$P" >> "$GITHUB_OUTPUT"
-          if [ -f "$P/gradlew" ]; then echo "wrapper=true" >> "$GITHUB_OUTPUT"; else echo "wrapper=false" >> "$GITHUB_OUTPUT"; fi
           {
             echo "### Build target"
             echo "Projects found: ${PROJS[*]}"
@@ -122,4 +121,48 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: ${{ steps.detect.outputs.wrap
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          set -o pipefail
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; G=./gradlew; else G=gradle; fi
+          $G assembleDebug --stacktrace --no-daemon 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Error summary (sirf fail hone par)
+        if: failure()
+        run: |
+          {
+            echo "### ❌ Build failed - ye lines bhej do"
+            echo '```'
+            grep -E "^e: |error:|What went wrong|Execution failed|Could not|FAILURE" -A3 build.log | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect APK
+        id: apk
+        run: |
+          mkdir -p out
+          D="${{ steps.detect.outputs.dir }}"
+          F=$(find "$D" -path '*outputs/apk/debug/*.apk' | head -1)
+          if [ -z "$F" ]; then echo "::error::APK nahi mila"; exit 1; fi
+          NAME=${D##*/}
+          if [ "$NAME" = "." ]; then NAME=app; fi
+          OUT="out/${NAME}-build${{ github.run_number }}.apk"
+          cp "$F" "$OUT"
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: out/*.apk
+
+      - name: Publish release (phone se download)
+        run: |
+          gh release create "build-${{ github.run_number }}" "${{ steps.apk.outputs.file }}" \
+            --title "Build ${{ github.run_number }}" --notes "Auto build from ${{ github.sha }}"
+          gh release list --limit 100 --json tagName -q '.[5:][].tagName' | while read -r t; do
+            gh release delete "$t" --cleanup-tag -y || true
+          done
+          echo "### ✅ APK ready: ${{ github.server_url }}/${{ github.repository }}/releases/latest" >> "$GITHUB_STEP_SUMMARY"
