@@ -1,7 +1,7 @@
 name: Smart Android Build
 
 # Kaise use karein: repo mein kuch bhi upload/edit karo (ZIP bhi chalegi) -> build apne aap.
-# 1) *.zip root mein ho to khud extract hoti hai
+# 1) *.zip root mein ho to khud extract hoti hai (purana folder pehle hat jata hai)
 # 2) Jo project folder badla hai wahi build hota hai (nahi pata chale to sabse latest commit wala)
 # 3) google-services.json repo mein kahin bhi ho, khud sahi jagah lag jaati hai
 # 4) APK Releases mein aati hai (phone se seedha download), purani 5 se zyada hat jaati hain
@@ -43,11 +43,28 @@ jobs:
           if [ ${#zips[@]} -gt 0 ]; then
             for z in "${zips[@]}"; do
               echo "Unpacking $z"
+              # Pehle purana folder hatao taaki purani (stale) files na bachein
+              unzip -Z1 "$z" | grep '/' | grep -v '^\.github/' | grep -v '^__MACOSX/' | cut -d/ -f1 | sort -u | while read -r t; do
+                if [ -n "$t" ] && [ "$t" != "." ]; then rm -rf -- "$t"; fi
+              done
               unzip -o -q "$z" -x '.github/*' '__MACOSX/*'
               git rm -q --cached "$z" || true
               rm -f "$z"
             done
             echo "UNPACKED=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Remove stale files from older versions
+        run: |
+          for f in ParentActivity ChildActivity MainActivity Ui; do
+            find . -path ./.git -prune -o -type f -name "$f.kt" -path "*com/familytracker/app*" -print -exec rm -f {} \;
+          done
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "build-bot"
+            git config user.email "bot@users.noreply.github.com"
+            git add -A
+            git commit -m "Remove stale files [skip ci]" || true
+            git push || echo "push skipped"
           fi
 
       - name: Detect project (latest changed)
