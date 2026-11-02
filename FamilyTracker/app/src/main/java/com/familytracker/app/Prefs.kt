@@ -1,0 +1,37 @@
+package com.familytracker.app
+
+import android.content.Context
+
+class Prefs(c: Context) {
+    private val sp = c.applicationContext.getSharedPreferences("ft", Context.MODE_PRIVATE)
+
+    var role: String
+        get() = sp.getString("role", "") ?: ""
+        set(v) { sp.edit().putString("role", v).apply() }
+    var parentPhone: String
+        get() = sp.getString("phone", "") ?: ""
+        set(v) { sp.edit().putString("phone", v).apply() }
+    var pin: String
+        get() = sp.getString("pin", "") ?: ""
+        set(v) { sp.edit().putString("pin", v).apply() }
+    var serviceEnabled: Boolean
+        get() = sp.getBoolean("svc", false)
+        set(v) { sp.edit().putBoolean("svc", v).apply() }
+    var autostartDone: Boolean
+        get() = sp.getBoolean("auto", false)
+        set(v) { sp.edit().putBoolean("auto", v).apply() }
+
+    // Parent side: SMS se aayi location
+    var smsTs: Long
+        get() = sp.getLong("sTs", 0L)
+        set(v) { sp.edit().putLong("sTs", v).apply() }
+    var smsLat: Double
+        get() = sp.getString("sLat", "0")?.toDoubleOrNull() ?: 0.0
+        set(v) { sp.edit().putString("sLat", v.toString()).apply() }
+    var smsLng: Double
+        get() = sp.getString("sLng", "0")?.toDoubleOrNull() ?: 0.0
+        set(v) { sp.edit().putString("sLng", v.toString()).apply() }
+    var smsBat: Int
+        get() = sp.getInt("sBat", -1)
+        set(v) { sp.edit().putInt("sBat", v).apply() }
+}
