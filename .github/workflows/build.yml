@@ -117,7 +117,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -145,21 +146,4 @@ jobs:
         run: |
           mkdir -p out
           F=$(find "${{ steps.detect.outputs.dir }}" -path '*outputs/apk/debug/*.apk' | head -1)
-          NAME="$(basename "$(realpath "${{ steps.detect.outputs.dir }}")")"
-          [ "$NAME" = "$(basename "$GITHUB_WORKSPACE")" ] && NAME="app"
-          cp "$F" "out/$NAME-build${{ github.run_number }}.apk"
-          echo "file=out/$NAME-build${{ github.run_number }}.apk" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: apk
-          path: out/*.apk
-
-      - name: Publish release (phone se download)
-        run: |
-          gh release create "build-${{ github.run_number }}" "${{ steps.apk.outputs.file }}" \
-            --title "Build ${{ github.run_number }}" --notes "Auto build from ${{ github.sha }}"
-          gh release list --limit 100 --json tagName -q '.[5:][].tagName' | while read -r t; do
-            gh release delete "$t" --cleanup-tag -y || true
-          done
-          echo "### ✅ APK ready: ${{ github.server_url }}/${{ github.repository }}/releases/latest" >> "$GITHUB_STEP_SUMMARY"
+          NAME="$(basename "$(
