@@ -1,18 +1,19 @@
 name: Smart Android Build
 
-# Kaise use karein: repo mein kuch bhi upload/edit karo (ZIP bhi chalegi) -> build apne aap.
-# 1) *.zip root mein ho to khud extract hoti hai (purana folder pehle hat jata hai)
-# 2) Jo project folder badla hai wahi build hota hai (nahi pata chale to sabse latest commit wala)
-# 3) google-services.json repo mein kahin bhi ho, khud sahi jagah lag jaati hai
-# 4) APK Releases mein aati hai (phone se seedha download), purani 5 se zyada hat jaati hain
-# 5) Build fail ho to Summary mein sirf error lines milti hain, wahi copy karke bhej do
+# Kaise use karein: repo ke root mein ZIP upload karo -> build apne aap.
+# 1) ZIP root mein hi rehti hai, repo mein kuch extract/commit nahi hota (purani zips safe rehti hain)
+# 2) Build ke time sabse nayi ZIP runner ke temp folder (_build) mein extract hoti hai
+# 3) ZIP nahi hai to repo ka Gradle project folder build hota hai (jo badla ho wahi)
+# 4) google-services.json zip ke andar ya repo mein kahin bhi ho, chalega
+# 5) APK Releases mein aati hai, purani 5 se zyada hat jaati hain
+# 6) Build fail ho to Summary mein sirf error lines milti hain
 on:
   push:
     paths-ignore: ['**.md']
   workflow_dispatch:
     inputs:
       project_dir:
-        description: 'Optional: kaunsa folder build karna hai (khali = auto)'
+        description: 'Optional: zip ka naam (jaise tracker.zip) ya folder. Khali = auto'
         required: false
         default: ''
 
@@ -36,67 +37,57 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Unpack ZIPs (root ki *.zip khud extract)
-        run: |
-          shopt -s nullglob
-          zips=(*.zip)
-          if [ ${#zips[@]} -gt 0 ]; then
-            for z in "${zips[@]}"; do
-              echo "Unpacking $z"
-              # Pehle purana folder hatao taaki purani (stale) files na bachein
-              unzip -Z1 "$z" | grep '/' | grep -v '^\.github/' | grep -v '^__MACOSX/' | cut -d/ -f1 | sort -u | while read -r t; do
-                if [ -n "$t" ] && [ "$t" != "." ]; then rm -rf -- "$t"; fi
-              done
-              unzip -o -q "$z" -x '.github/*' '__MACOSX/*'
-              git rm -q --cached "$z" || true
-              rm -f "$z"
-            done
-            echo "UNPACKED=1" >> "$GITHUB_ENV"
-          fi
-
-      - name: Remove stale files from older versions
-        run: |
-          for f in ParentActivity ChildActivity MainActivity Ui; do
-            find . -path ./.git -prune -o -type f -name "$f.kt" -path "*com/familytracker/app*" -print -exec rm -f {} \;
-          done
-          if [ -n "$(git status --porcelain)" ]; then
-            git config user.name "build-bot"
-            git config user.email "bot@users.noreply.github.com"
-            git add -A
-            git commit -m "Remove stale files [skip ci]" || true
-            git push || echo "push skipped"
-          fi
-
-      - name: Detect project (latest changed)
+      - name: Pick source (newest zip, else project folder)
         id: detect
         run: |
-          mapfile -t PROJS < <(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path './.git/*' -not -path '*/build/*' -exec dirname {} \; | sed 's|^\./||; s|^\.$|.|' | awk '{print length" "$0}' | sort -rn | cut -d' ' -f2-)
-          [ ${#PROJS[@]} -eq 0 ] && { echo "::error::Koi Gradle project nahi mila (settings.gradle.kts missing)"; exit 1; }
-          CHANGED=$( { git diff --name-only "$BEFORE" "$GITHUB_SHA" 2>/dev/null || git show --name-only --format= HEAD; git status --porcelain | cut -c4-; } | sort -u)
-          P=""; WHY=""
-          if [ -n "$FORCE_DIR" ]; then P="$FORCE_DIR"; WHY="manual input"; fi
-          if [ -z "$P" ]; then
-            for d in "${PROJS[@]}"; do
-              if [ "$d" = "." ]; then m=$(echo "$CHANGED" | grep -v '^\.github/' | head -1); else m=$(echo "$CHANGED" | grep "^$d/" | head -1); fi
-              if [ -n "$m" ]; then P="$d"; WHY="changed file: $m"; break; fi
+          shopt -s nullglob
+          ZIP=""; P=""; WHY=""
+          if [[ "$FORCE_DIR" == *.zip ]]; then
+            ZIP="$FORCE_DIR"; WHY="manual input"
+          elif [ -z "$FORCE_DIR" ]; then
+            best=-1
+            for z in *.zip; do
+              t=$(git log -1 --format=%ct -- "$z" 2>/dev/null); t=${t:-0}
+              if [ "$t" -gt "$best" ]; then best=$t; ZIP="$z"; fi
             done
+            if [ -n "$ZIP" ]; then WHY="newest zip"; fi
           fi
-          if [ -z "$P" ]; then
-            best=0
-            for d in "${PROJS[@]}"; do
-              t=$(git log -1 --format=%ct -- "$d" 2>/dev/null); t=${t:-0}
-              if [ "$t" -ge "$best" ]; then best=$t; P="$d"; WHY="latest commit"; fi
-            done
+
+          if [ -n "$ZIP" ]; then
+            if [ ! -f "$ZIP" ]; then echo "::error::$ZIP repo ke root mein nahi mila"; exit 1; fi
+            rm -rf _build && mkdir _build
+            unzip -q "$ZIP" -d _build
+            rm -rf _build/__MACOSX
+            P=$(find _build -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path '*/build/*' | awk '{print length" "$0}' | sort -n | head -1 | cut -d' ' -f2- | xargs -r dirname)
+            if [ -z "$P" ]; then echo "::error::$ZIP ke andar settings.gradle.kts nahi mila"; exit 1; fi
+          else
+            mapfile -t PROJS < <(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+              -not -path './.git/*' -not -path '*/build/*' -exec dirname {} \; | sed 's|^\./||; s|^\.$|.|' | awk '{print length" "$0}' | sort -rn | cut -d' ' -f2-)
+            if [ ${#PROJS[@]} -eq 0 ]; then echo "::error::Na zip mili, na Gradle project"; exit 1; fi
+            CHANGED=$( { git diff --name-only "$BEFORE" "$GITHUB_SHA" 2>/dev/null || git show --name-only --format= HEAD; } | sort -u)
+            if [ -n "$FORCE_DIR" ]; then P="$FORCE_DIR"; WHY="manual input"; fi
+            if [ -z "$P" ]; then
+              for d in "${PROJS[@]}"; do
+                if [ "$d" = "." ]; then m=$(echo "$CHANGED" | grep -v '^\.github/' | head -1); else m=$(echo "$CHANGED" | grep "^$d/" | head -1); fi
+                if [ -n "$m" ]; then P="$d"; WHY="changed file: $m"; break; fi
+              done
+            fi
+            if [ -z "$P" ]; then
+              best=0
+              for d in "${PROJS[@]}"; do
+                t=$(git log -1 --format=%ct -- "$d" 2>/dev/null); t=${t:-0}
+                if [ "$t" -ge "$best" ]; then best=$t; P="$d"; WHY="latest commit"; fi
+              done
+            fi
           fi
           echo "dir=$P" >> "$GITHUB_OUTPUT"
           {
-            echo "### Build target"
-            echo "Projects found: ${PROJS[*]}"
-            echo "Selected: **$P** ($WHY)"
+            echo "### Build source"
+            echo "Zip: ${ZIP:-none}"
+            echo "Project: **$P** ($WHY)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Prepare (google-services.json + Leaflet + keystore)
+      - name: Prepare (google-services.json + map library + keystore)
         run: |
           P="${{ steps.detect.outputs.dir }}"
           MOD=$(grep -rl "com.android.application" "$P" --include=build.gradle --include=build.gradle.kts | grep -v "^$P/build.gradle" | head -1 | xargs -r dirname)
@@ -105,7 +96,7 @@ jobs:
           if grep -q "google-services" "$MOD"/build.gradle* && [ ! -f "$MOD/google-services.json" ]; then
             F=$(find . -name google-services.json -not -path './.git/*' | head -1)
             if [ -z "$F" ]; then
-              echo "::error::google-services.json repo mein nahi mila. Firebase se download karke upload karo."; exit 1
+              echo "::error::google-services.json nahi mila. Zip ke andar ya repo mein rakho."; exit 1
             fi
             cp "$F" "$MOD/google-services.json"
             echo "google-services.json copied from $F"
@@ -115,26 +106,16 @@ jobs:
           fi
           LIB="$MOD/src/main/assets/web/lib"
           mkdir -p "$LIB"
-          for f in leaflet.js leaflet.css; do
+          for f in maplibre-gl.js maplibre-gl.css; do
             if [ ! -s "$LIB/$f" ]; then
-              curl -fsSL "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/$f" -o "$LIB/$f" || { echo "::error::$f download fail"; exit 1; }
+              curl -fsSL "https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/$f" -o "$LIB/$f" || { echo "::error::$f download fail"; exit 1; }
             fi
           done
-          echo "Leaflet ready: $(ls $LIB)"
+          echo "Map library ready: $(ls $LIB)"
           if [ ! -f "$MOD/debug.keystore" ]; then
             keytool -genkeypair -keystore "$MOD/debug.keystore" -storepass android -keypass android \
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=Android Debug,O=Android,C=US"
           fi
-
-      - name: Save unpacked files to repo
-        if: env.UNPACKED == '1'
-        run: |
-          git config user.name "build-bot"
-          git config user.email "bot@users.noreply.github.com"
-          git add -A -- . ':!*/google-services.json' ':!google-services.json' || true
-          git add -f "$(find . -name google-services.json -not -path './.git/*' | head -1)" 2>/dev/null || true
-          git commit -m "Unpacked ZIP [skip ci]" || true
-          git push || echo "push skipped"
 
       - uses: actions/setup-java@v4
         with:
