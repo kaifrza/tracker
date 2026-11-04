@@ -153,11 +153,12 @@ jobs:
           D="${{ steps.detect.outputs.dir }}"
           F=$(find "$D" -path '*outputs/apk/debug/*.apk' | head -1)
           if [ -z "$F" ]; then echo "::error::APK nahi mila"; exit 1; fi
-          NAME=${D##*/}
-          if [ "$NAME" = "." ]; then NAME=app; fi
-          OUT="out/${NAME}-build${{ github.run_number }}.apk"
+          V=$(grep -rhoE 'versionName *= *"[^"]+"' "$D" --include=build.gradle.kts --include=build.gradle | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          V=${V:-0}
+          OUT="out/KaifsTracker-v${V}.apk"
           cp "$F" "$OUT"
           echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "ver=$V" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -167,7 +168,7 @@ jobs:
       - name: Publish release (phone se download)
         run: |
           gh release create "build-${{ github.run_number }}" "${{ steps.apk.outputs.file }}" \
-            --title "Build ${{ github.run_number }}" --notes "Auto build from ${{ github.sha }}"
+            --title "Kaif's Tracker v${{ steps.apk.outputs.ver }} (build ${{ github.run_number }})" --notes "Auto build from ${{ github.sha }}"
           gh release list --limit 100 --json tagName -q '.[5:][].tagName' | while read -r t; do
             gh release delete "$t" --cleanup-tag -y || true
           done
